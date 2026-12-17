@@ -1,0 +1,19 @@
+# Normalise line endings for source files
+* text=auto
+*.cs text eol=lf
+*.md text eol=lf
+*.asmdef text eol=lf
+*.json text eol=lf
+*.unity text eol=lf merge=unityyamlmerge
+*.prefab text eol=lf merge=unityyamlmerge
+*.asset text eol=lf merge=unityyamlmerge
+*.meta text eol=lf
+
+# Binary assets
+*.png binary
+*.gif binary
+*.wav binary
+*.data binary
+*.wasm binary
+*.br binary
+*.gz binary

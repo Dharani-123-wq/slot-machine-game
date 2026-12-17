@@ -1,0 +1,29 @@
+# Unity generated folders - rebuilt automatically, never commit them
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+
+# IDE / OS files
+.vs/
+.idea/
+.vscode/
+*.csproj
+*.sln
+*.suo
+*.user
+*.pidb
+*.booproj
+.DS_Store
+Thumbs.db
+
+# Build output is committed ONLY for the WebGL submission folder (Build/WebGL),
+# everything else a Unity build could create stays out of git.
+[Bb]uilds/
+*.apk
+*.aab
+*.unitypackage
+
+# NOTE: *.meta files MUST be committed (they hold GUIDs and import settings).
