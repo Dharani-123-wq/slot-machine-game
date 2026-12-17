@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Slot Machine - playable web preview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  PLAYABLE WEB PREVIEW
+  A JavaScript port of the Unity game: same rules, same 20-stop reel strips, same pay table, same
+  reel / lever animation maths and the same layout numbers (1920x1080 reference canvas).
+  It lets anyone try the game in a browser without Unity. The authoritative implementation is the
+  C# project in /Assets; the real Unity WebGL player is produced by the editor menu
+  "Slot Game > 2. Build WebGL" into /Build/WebGL.
+-->
+<style>
+  html,body{margin:0;height:100%;background:#0d0a2e;overflow:hidden;font-family:Arial,Helvetica,sans-serif;user-select:none}
+  #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;
+         background:url(assets/background_gradient.png) 0 0/1920px 1080px}
+  .gold{color:#ffd159} .shadow{text-shadow:2px 2px 0 #000,-1px -1px 0 #000}
+
+  /* ---- machine: every layer is the same 816x624 canvas as in the art, so they line up at (0,0) ---- */
+  #machine{position:absolute;left:167px;top:238px;width:816px;height:624px;transform:scale(1.3)}
+  #machine > img{position:absolute;left:0;top:0;width:816px;height:624px;pointer-events:none}
+  .reel{position:absolute;top:246px;width:108px;height:210px;overflow:hidden}      /* the window = mask */
+  .reel img{position:absolute;left:21px;top:0;width:66px;height:66px}               /* 66px symbol centred in 108px */
+  #payline{position:absolute;left:229px;top:348.5px;width:367px;height:5px;background:rgba(255,64,51,.35)}
+  #leverUp{transform-origin:718.5px 565px}                                          /* pivot = base of the shaft */
+  #leverDown{display:none}
+  #leverHit{position:absolute;left:581px;top:278px;width:130px;height:340px;cursor:pointer}
+
+  /* ---- HUD (positions = Unity layout converted from canvas-centre coordinates) ---- */
+  .panel{position:absolute;width:440px;height:170px;background:url(assets/panel_popup.png) 0 0/100% 100% no-repeat;text-align:center}
+  .panel .cap{position:absolute;left:0;right:0;top:12px;font:bold 28px Arial}
+  .panel .val{position:absolute;left:0;right:0;top:48px;font:bold 72px Arial;color:#fff}
+  .btn{position:absolute;cursor:pointer;background-size:100% 100%}
+  .btn.off{filter:grayscale(1) brightness(.6);pointer-events:none}
+  #spin{position:absolute;left:1300px;top:785px;width:440px;height:150px;cursor:pointer;
+        background:url(assets/panel_info_bar.png) 0 0/100% 100% no-repeat;color:#fff;font:bold 72px/150px Arial;text-align:center}
+  #spin:hover{filter:brightness(1.15)} #spin:active{filter:brightness(.75)} #spin.off{filter:brightness(.5);pointer-events:none}
+  #status{position:absolute;left:1140px;top:960px;width:760px;text-align:center;font:bold 32px Arial}
+  #hint{position:absolute;left:40px;top:1030px;color:#8f8fc7;font:22px Arial}
+  #banner{position:absolute;left:350px;top:785px;width:560px;height:170px;opacity:0;pointer-events:none;
+          background:url(assets/panel_popup.png) 0 0/100% 100% no-repeat;text-align:center}
+  #banner .t{position:absolute;left:0;right:0;top:22px;font:bold 44px Arial}
+  #banner .a{position:absolute;left:0;right:0;top:78px;font:bold 64px Arial;color:#fff}
+
+  /* ---- modal ---- */
+  #popup{position:absolute;inset:0;background:rgba(0,0,0,.7);display:none}
+  #popupPanel{position:absolute;left:510px;top:280px;width:900px;height:520px;text-align:center;
+              background:url(assets/panel_popup.png) 0 0/100% 100% no-repeat}
+  #popupPanel .t{position:absolute;left:0;right:0;top:68px;font:bold 60px Arial}
+  #popupPanel .m{position:absolute;left:70px;right:70px;top:170px;font:38px Arial;color:#fff}
+  #yes,#no{position:absolute;top:350px;width:300px;height:115px;cursor:pointer;background-size:100% 100%}
+  #yes{left:110px;background-image:url(assets/yes_normal.png)} #yes:hover{background-image:url(assets/yes_highlight.png)} #yes:active{background-image:url(assets/yes_pressed.png)}
+  #no{right:110px;background-image:url(assets/no_normal.png)} #no:hover{background-image:url(assets/no_highlight.png)} #no:active{background-image:url(assets/no_pressed.png)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="machine">
+    <img src="assets/machine_reel_background.png" alt="">
+    <div class="reel" style="left:229px"></div>
+    <div class="reel" style="left:359px"></div>
+    <div class="reel" style="left:489px"></div>
+    <div id="payline"></div>
+    <img src="assets/machine_frame.png" alt="">
+    <img id="leverUp" src="assets/lever_up.png" alt="">
+    <img id="leverDown" src="assets/lever_down.png" alt="">
+    <div id="leverHit" title="Pull the lever"></div>
+  </div>
+
+  <div class="panel gold shadow" style="left:1300px;top:155px"><div class="cap">CREDITS</div><div class="val shadow" id="credits">0</div></div>
+  <div class="panel gold shadow" style="left:1300px;top:365px"><div class="cap">BET</div><div class="val shadow" id="bet">10</div></div>
+  <div class="panel gold shadow" style="left:1300px;top:575px"><div class="cap">LAST WIN</div><div class="val shadow" id="lastWin">0</div></div>
+  <div class="btn" id="betDown" style="left:1185px;top:405px;width:90px;height:90px"></div>
+  <div class="btn" id="betUp"   style="left:1765px;top:405px;width:90px;height:90px"></div>
+  <div id="spin" class="shadow">SPIN</div>
+  <div id="status" class="gold shadow"></div>
+  <div class="btn" id="restart" style="left:1810px;top:30px;width:80px;height:80px" title="Restart"></div>
+  <div id="banner"><div class="t gold shadow" id="bannerTitle"></div><div class="a shadow" id="bannerAmount"></div></div>
+  <div id="hint">Click the lever or SPIN, or press SPACE &middot; web preview of the Unity project</div>
+
+  <div id="popup"><div id="popupPanel">
+    <div class="t gold shadow" id="popupTitle"></div><div class="m shadow" id="popupMsg"></div>
+    <div id="yes"></div><div id="no"></div></div></div>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================================
+ *  CORE  (port of Assets/Scripts/Core - same maths, same tie-breaking, same numbers)
+ * ===================================================================================== */
+const Sym = { Seven: 0, Cherry: 1, Bell: 2, Bar: 3 };
+const SYMBOL_NAMES = ["seven", "cherry", "bell", "bar"];
+const RULES = {
+  startingCredits: 1000,
+  bets: [10, 50, 100],
+  stops: { [Sym.Cherry]: 7, [Sym.Bar]: 6, [Sym.Bell]: 4, [Sym.Seven]: 3 }, // 20-stop strip
+  pays:  { [Sym.Cherry]: 4, [Sym.Bar]: 10, [Sym.Bell]: 25, [Sym.Seven]: 100 },
+};
+const JACKPOT_SYMBOL = Sym.Seven;
+const REELS = 3;
+
+/** Evenly spread strip: always place the symbol with most stops left, never the same twice in a row. */
+function buildStrip(stops) {
+  const remaining = new Map(Object.entries(stops).filter(([, n]) => n > 0).map(([k, n]) => [+k, n]));
+  const out = []; let prev = null;
+  while (remaining.size > 0) {
+    const candidates = [...remaining].filter(([k]) => prev === null || k !== prev || remaining.size === 1);
+    candidates.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    const k = candidates[0][0];
+    out.push(k);
+    remaining.set(k, remaining.get(k) - 1);
+    if (remaining.get(k) === 0) remaining.delete(k);
+    prev = k;
+  }
+  return out;
+}
+const STRIP = buildStrip(RULES.stops);
+const wrap = (i, n) => ((i % n) + n) % n;
+const symbolAt = (i) => STRIP[wrap(i, STRIP.length)];
+
+/** Unbiased integer RNG: rejection sampling over crypto-strength random 32-bit words. */
+function randomInt(max) {
+  const limit = Math.floor(0x100000000 / max) * max;
+  const buf = new Uint32Array(1);
+  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+  return buf[0] % max;
+}
+
+/** Decide the whole spin up front; the animation only reveals it (same principle as SlotGameSession). */
+function spinOutcome() {
+  const stops = [], payline = [];
+  for (let r = 0; r < REELS; r++) { stops.push(randomInt(STRIP.length)); payline.push(symbolAt(stops[r])); }
+  return { stops, payline, allMatch: payline.every(s => s === payline[0]),
+           anticipation: payline[0] === payline[1] && payline[1] !== payline[2] };
+}
+function evaluate(outcome, bet) {
+  if (!outcome.allMatch) return { win: false, payout: 0, bet };
+  const mult = RULES.pays[outcome.payline[0]] || 0;
+  return mult > 0 ? { win: true, symbol: outcome.payline[0], mult, payout: bet * mult, jackpot: outcome.payline[0] === JACKPOT_SYMBOL, bet }
+                  : { win: false, payout: 0, bet };
+}
+
+/* =====================================================================================
+ *  REEL  (port of ReelView - see the long comment in ReelView.cs for the idea)
+ * ===================================================================================== */
+const CFG = { cruiseSpeed: 11, accelerationTime: 0.35, decelerationCells: 4, overshoot: 0.14, settleTime: 0.16,
+              firstReelStopDelay: 0.9, reelStopInterval: 0.45, anticipationDelay: 1.2 };
+const CELL_H = 70, CELLS = 5;
+
+class Reel {
+  constructor(el, initialStop) {
+    this.el = el; this.cells = [];
+    for (let i = 0; i < CELLS; i++) { const im = document.createElement("img"); el.appendChild(im); this.cells.push(im); }
+    this.phase = "idle"; this.position = initialStop; this.shift = 0; this.finalIndex = initialStop; this.speed = 0;
+    this.cellIndex = new Array(CELLS).fill(null); this.onStopped = null; this.refresh();
+  }
+  get moving() { return this.phase !== "idle"; }
+  startSpin() { if (this.phase !== "idle") return; this.resetPulse(); this.speed = 0; this.phase = "spinning"; }
+  requestStop(stopIndex) {
+    if (this.phase !== "spinning") return;
+    this.finalIndex = wrap(stopIndex, STRIP.length);
+    // integer rest position, beyond every existing cell (highest existing = floor(pos)+2) => remap is invisible
+    const finalPos = Math.floor(this.position) + Math.max(3, CFG.decelerationCells) + 1;
+    this.shift = this.finalIndex - finalPos;
+    const target = finalPos + CFG.overshoot, distance = target - this.position;
+    const v0 = Math.max(this.speed, CFG.cruiseSpeed * 0.5);   // duration chosen so the ease-out starts at the current speed
+    this.from = this.position; this.to = target; this.duration = 2 * distance / v0; this.t = 0; this.rest = finalPos;
+    this.phase = "stopping";
+  }
+  pulse(scale) { this.cells[wrap(Math.round(this.position), CELLS)].style.transform = `scale(${scale})`; }
+  resetPulse() { this.cells.forEach(c => c.style.transform = ""); }
+  update(dt) {
+    if (this.phase === "idle") return;
+    if (this.phase === "spinning") {
+      this.speed = Math.min(CFG.cruiseSpeed, this.speed + CFG.cruiseSpeed / CFG.accelerationTime * dt);
+      this.position += this.speed * dt;
+    } else if (this.phase === "stopping") {
+      this.t += dt; const k = Math.min(1, this.t / this.duration);
+      this.position = this.from + (this.to - this.from) * (1 - (1 - k) * (1 - k));       // ease-out quad
+      if (k >= 1) { this.phase = "settling"; this.t = 0; this.settleFrom = this.to; }
+    } else if (this.phase === "settling") {
+      this.t += dt; const s = Math.min(1, this.t / CFG.settleTime), e = s * s * (3 - 2 * s); // smoothstep spring-back
+      this.position = this.settleFrom + (this.rest - this.settleFrom) * e;
+      if (s >= 1) { this.position = this.finalIndex; this.shift = 0; this.phase = "idle";
+                    this.cellIndex.fill(null); this.refresh(); if (this.onStopped) this.onStopped(); return; }
+    }
+    this.refresh();
+  }
+  refresh() {
+    const c = Math.floor(this.position), f = this.position - c;
+    for (let j = c - 2; j <= c + 2; j++) {
+      const slot = wrap(j, CELLS), img = this.cells[slot];
+      if (this.cellIndex[slot] !== j) { img.src = `assets/symbol_${SYMBOL_NAMES[symbolAt(j + this.shift)]}.png`; this.cellIndex[slot] = j; }
+      const row = 1 + (c - j) + f;                       // row 1 = pay line; symbols travel DOWN
+      img.style.top = (row * CELL_H + (CELL_H - 66) / 2) + "px";
+    }
+  }
+}
+
+/* =====================================================================================
+ *  GAME  (port of SlotGameSession + SlotGameController)
+ * ===================================================================================== */
+const $ = (id) => document.getElementById(id);
+const sleep = (s) => new Promise(r => setTimeout(r, s * 1000));
+const sfx = {}; ["lever_pull","reel_stop","win","jackpot","lose","ui_click","reel_spin"].forEach(n => { sfx[n] = new Audio(`assets/${n}.wav`); });
+sfx.reel_spin.loop = true; sfx.reel_spin.volume = 0.5;
+function play(n) { try { const a = sfx[n].cloneNode(); a.volume = 0.8; a.play().catch(() => {}); } catch (e) {} }
+
+const state = { credits: 0, betIndex: 0, mode: "idle", display: 0 };   // mode: idle | spinning | gameover
+const reels = [...document.querySelectorAll(".reel")].map(el => new Reel(el, randomInt(STRIP.length)));
+reels.forEach(r => r.onStopped = () => play("reel_stop"));
+const bet = () => RULES.bets[state.betIndex];
+
+function loadCredits() { try { const v = parseInt(localStorage.getItem("SlotGame.Credits"), 10); if (v >= RULES.bets[0]) return v; } catch (e) {} return RULES.startingCredits; }
+function saveCredits() { try { localStorage.setItem("SlotGame.Credits", state.credits); } catch (e) {} }
+function clampBet() { while (state.betIndex > 0 && bet() > state.credits) state.betIndex--; }
+
+function setCreditsText(n) { state.display = n; $("credits").textContent = n; }
+function animateCredits(to) {
+  const from = state.display, start = performance.now();
+  const tick = (now) => { const t = Math.min(1, (now - start) / 600); setCreditsText(Math.round(from + (to - from) * t)); if (t < 1) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+function refreshControls() {
+  $("bet").textContent = bet();
+  const idle = state.mode === "idle";
+  $("spin").classList.toggle("off", !idle);
+  $("betUp").classList.toggle("off", !(idle && state.betIndex < RULES.bets.length - 1));
+  $("betDown").classList.toggle("off", !(idle && state.betIndex > 0));
+  $("restart").classList.toggle("off", state.mode === "spinning");
+  $("leverHit").style.pointerEvents = idle ? "auto" : "none";
+}
+const status = (s) => $("status").textContent = s;
+
+/* --- lever: squash the "up" sprite around the base of the shaft, swap to the "down" sprite, spring back --- */
+async function pullLever() {
+  const up = $("leverUp"), down = $("leverDown"), SWAP = 0.12;
+  const anim = (from, to, dur, ease) => new Promise(res => { const t0 = performance.now();
+    const f = (now) => { const k = Math.min(1, (now - t0) / (dur * 1000)); up.style.transform = `scaleY(${from + (to - from) * ease(k)})`; k < 1 ? requestAnimationFrame(f) : res(); };
+    requestAnimationFrame(f); });
+  await anim(1, SWAP, 0.18, k => k * k);
+  up.style.visibility = "hidden"; down.style.display = "block"; await sleep(0.08);
+  down.style.display = "none"; up.style.visibility = "visible";
+  await anim(SWAP, 1, 0.28, k => { const c1 = 1.70158, c3 = c1 + 1, p = k - 1; return 1 + c3 * p * p * p + c1 * p * p; });
+  up.style.transform = "";
+}
+
+async function playSpin(outcome) {
+  reels.forEach(r => r.startSpin());
+  await sleep(CFG.firstReelStopDelay);
+  for (let i = 0; i < REELS; i++) {
+    const last = i === REELS - 1;
+    if (last && outcome.anticipation) await pulsePayline(CFG.anticipationDelay);   // suspense: first two reels match
+    reels[i].requestStop(outcome.stops[i]);
+    if (!last) await sleep(CFG.reelStopInterval);
+  }
+  while (reels.some(r => r.moving)) await sleep(0.02);
+}
+let celebrationId = 0;
+async function pulsePayline(duration, win) {
+  const id = win ? ++celebrationId : celebrationId, t0 = performance.now(), el = $("payline");
+  for (;;) {
+    const t = (performance.now() - t0) / 1000; if (t >= duration || (win && id !== celebrationId)) break;
+    const w = 0.5 + 0.5 * Math.sin(t * Math.PI * (win ? 8 : 6));
+    el.style.background = `rgba(255,${64 + 175 * w | 0},${51 - 3 * w | 0},${0.35 + 0.65 * w})`;
+    if (win) reels.forEach(r => r.pulse(1 + 0.18 * w));
+    await sleep(0.016);
+  }
+  stopCelebration(win ? id : -1);
+}
+function stopCelebration(id) { if (id !== -1 && id !== celebrationId) return; $("payline").style.background = "rgba(255,64,51,.35)"; reels.forEach(r => r.resetPulse()); }
+
+async function showBanner(title, amount, hold) {
+  const b = $("banner"); $("bannerTitle").textContent = title; b.style.transition = "opacity .25s"; b.style.opacity = 1;
+  const dur = Math.min(1.5, Math.max(0.4, amount / 400)), t0 = performance.now();
+  await new Promise(res => { const f = (now) => { const k = Math.min(1, (now - t0) / (dur * 1000)); $("bannerAmount").textContent = "+" + Math.round(amount * k); k < 1 ? requestAnimationFrame(f) : res(); }; requestAnimationFrame(f); });
+  await sleep(hold); b.style.opacity = 0;
+}
+
+async function spin() {
+  if (state.mode !== "idle" || $("popup").style.display === "block") return;
+  if (state.credits < bet()) { status("Not enough credits for this bet - lower it"); return; }
+  const outcome = spinOutcome(), result = evaluate(outcome, bet());   // decided BEFORE any animation
+  state.credits -= bet(); setCreditsText(state.credits); state.mode = "spinning"; refreshControls();
+
+  celebrationId++; stopCelebration(celebrationId); $("banner").style.opacity = 0; $("lastWin").textContent = 0; status("Good luck!");
+  play("lever_pull"); pullLever(); await sleep(0.18);
+  try { sfx.reel_spin.currentTime = 0; sfx.reel_spin.play().catch(() => {}); } catch (e) {}
+  await playSpin(outcome);
+  sfx.reel_spin.pause();
+
+  // reels at rest: only now is the payout credited
+  if (result.win) { state.credits += result.payout; animateCredits(state.credits); }
+  clampBet(); state.mode = state.credits >= RULES.bets[0] ? "idle" : "gameover"; refreshControls(); saveCredits();
+  if (result.win) {
+    $("lastWin").textContent = result.payout; status(result.jackpot ? "JACKPOT!!!" : "You win!"); play(result.jackpot ? "jackpot" : "win");
+    showBanner(result.jackpot ? "JACKPOT!" : "YOU WIN!", result.payout, result.jackpot ? 2.5 : 1.2);
+    pulsePayline(result.jackpot ? 3 : 1.6, true);
+  } else { status("No luck - try again!"); play("lose"); }
+  if (state.mode === "gameover") showGameOver();
+}
+
+function showPopup(title, msg, onYes) {
+  $("popupTitle").textContent = title; $("popupMsg").textContent = msg; $("popup").style.display = "block";
+  const close = (yes) => { play("ui_click"); $("popup").style.display = "none"; if (yes) onYes(); };
+  $("yes").onclick = () => close(true); $("no").onclick = () => close(false);
+}
+function restart() { state.credits = RULES.startingCredits; state.betIndex = 0; clampBet(); state.mode = "idle";
+  setCreditsText(state.credits); $("lastWin").textContent = 0; saveCredits(); refreshControls(); status("Pull the lever or press SPACE"); }
+function showGameOver() { status("Game over"); showPopup("OUT OF CREDITS", `Play again with ${RULES.startingCredits} credits?`, restart); }
+
+/* --- input --- */
+$("spin").onclick = spin; $("leverHit").onclick = spin;
+$("betUp").onclick = () => { if (state.mode === "idle" && state.betIndex < RULES.bets.length - 1) { play("ui_click"); state.betIndex++; refreshControls(); } };
+$("betDown").onclick = () => { if (state.mode === "idle" && state.betIndex > 0) { play("ui_click"); state.betIndex--; refreshControls(); } };
+$("restart").onclick = () => { if (state.mode !== "spinning") { play("ui_click"); showPopup("RESTART?", `Start over with ${RULES.startingCredits} credits?`, restart); } };
+addEventListener("keydown", (e) => { if (e.code === "Space" || e.code === "Enter") { e.preventDefault(); spin(); } });
+
+/* --- sprite-swap buttons (normal / highlight / pressed / disabled are separate PNGs, like in Unity) --- */
+function spriteButton(id, name) {
+  const el = $(id), set = (s) => el.style.backgroundImage = `url(assets/${name}_${s}.png)`;
+  set("normal"); el.onmouseenter = () => set("highlight"); el.onmouseleave = () => set("normal");
+  el.onmousedown = () => set("pressed"); el.onmouseup = () => set("highlight");
+}
+spriteButton("betDown", "arrow_left"); spriteButton("betUp", "arrow_right"); spriteButton("restart", "close");
+
+/* --- main loop + responsive scaling of the 1920x1080 stage --- */
+let last = performance.now();
+(function frame(now) { const dt = Math.min(0.05, (now - last) / 1000); last = now; reels.forEach(r => r.update(dt)); requestAnimationFrame(frame); })(last);
+function fit() { const s = Math.min(innerWidth / 1920, innerHeight / 1080); const st = $("stage");
+  st.style.transform = `scale(${s})`; st.style.left = (innerWidth - 1920 * s) / 2 + "px"; st.style.top = (innerHeight - 1080 * s) / 2 + "px"; }
+addEventListener("resize", fit); fit();
+
+state.credits = loadCredits(); clampBet(); setCreditsText(state.credits); refreshControls(); status("Pull the lever or press SPACE");
+window.__slot = { state, STRIP, spinOutcome, evaluate, reels, spin };   // exposed for the automated browser test
+</script>
+</body>
+</html>
